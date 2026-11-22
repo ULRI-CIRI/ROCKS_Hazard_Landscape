@@ -10,6 +10,7 @@ echo: true
 ---
 
 # Purpose
+
 Here, the analysis to understand how ROCKS can be employed to identify potential screening candidates for ER and AR is provided. This is in Figure 7 of Weitekamp et al.
 
 ```{r setup, include=FALSE}
@@ -45,6 +46,7 @@ load(file = "./source/er_ar_summary_input_06sept26.RData")
 ```
 
 # Using Predicted Properties to Determine Screening Candidates {.tabset .tabset-pills}
+
 The concept is to provide a rapid means of narrowing down the screening candidate list to fill specific gaps in endocrine screening and identify the chemicals that are easiest to screen.
 
 ## OPERA v2.9 Coverage
@@ -62,7 +64,6 @@ length(unique(rocks_chemistry[is.na(mol_formula), cichem]))
 ```
 
 Next, prepare data for making a bar chart of property coverage in rocks_amenability. For each property, count the number of chemicals that have a defined value for that property.
-
 
 ```{r count-opera-preds, warning=FALSE}
 
@@ -168,7 +169,6 @@ fig_property_coverage <- ggplot(ad_counts, aes(x = column, y = count, fill = val
 fig_property_coverage
 ```
 
-
 # Of these, how many are amenable to screening?
 
 Write the basic function to give a definition of in vitro screening amenability and put into rocks_amenability table.
@@ -198,7 +198,7 @@ Write the basic function to give a definition of in vitro screening amenability 
 # "Screening amenable" when: 
 # when average mass is not NA and greater than 100 and less than 600
 # logP is not NA and between -3 and 6, 
-# vapor pressure is not NA and greater than 1e-5, and half-life is not NA and less than 1000, then the chemical is amenable to in vitro screening. Otherwise, it is not amenable to in vitro screening.
+# vapor pressure is not NA and less than 2, then the chemical is amenable to in vitro screening. Otherwise, it is not amenable to in vitro screening.
 
 rocks_amenability[, in_vitro_screening_amenable := fcase(
   # All three are NA - cannot determine
@@ -333,11 +333,7 @@ upset_data2 <- upset_data[, datasets := lapply(datasets, function(x) {
 
 Need to inspect the data to see the chemicals that are not screening amenable but have ToxCast Model Positive or ToxCast Model Available (278 total)
 
-In general, the behaviors we see are:
-+ substances with no structure
-+ low MW or high logP substances
-+ substances with OPERA AD failures is the predominant case
-
+In general, the behaviors we see are: + substances with no structure + low MW or high logP substances + substances with OPERA AD failures is the predominant case
 
 ```{r explore-nonamenable, warning=FALSE}
 
@@ -395,9 +391,6 @@ rocks_amenability[cichem %in% inspect$cichem & in_vitro_screening_amenable %in% 
 )]
 ```
 
-
-
-
 ```{r, warning=FALSE}
 
 fig_upset <- ggplot(upset_data2, aes(x = datasets, fill = `Screening Candidates`)) +
@@ -425,6 +418,7 @@ fig_upset <- ggplot(upset_data2, aes(x = datasets, fill = `Screening Candidates`
 fig_upset
 
 ```
+
 Make a version for Supplement that splits In Silico Model Negative and Positive into CERAPP and COMPARA (any mode). This addresses questions about how much COMPARA positives vs. CERAPP positives may drive the screening candidate list. This is a more complex upset plot, but it is informative - just too detailed for the main text of the paper which is not endocrine-focused per se.
 
 ```{r upset-data-3, warning=FALSE}
@@ -572,11 +566,7 @@ dev.off()
 
 ```
 
-
-Get the screening candidates based on the dataset intersection created above.
-+ No ToxCast Model Available
-+ In Silico Positive (CERAPP or COMPARA)
-+ Predicted Screening Amenable
+Get the screening candidates based on the dataset intersection created above. + No ToxCast Model Available + In Silico Positive (CERAPP or COMPARA) + Predicted Screening Amenable
 
 ```{r screening-candidates, warning=FALSE}
 
@@ -601,12 +591,12 @@ fwrite(screening_candidates, "./output/screening_candidates_06sept2026.csv")
 
 ```
 
-
 # Representative Subset of Screening Candidates {.tabset .tabset-pills}
 
 Here we go through an exercise to demonstrate how to cluster the screening candidates based on their Morgan fingerprints. This is a demonstration of how to use the fingerprints to pick a subset of representative screening candidates.
 
 ## Morgan Fingerprint clustering of this population of chemicals
+
 First make a fingerprint matrix - this is really big (50220 x 2048)
 
 ```{r, warning=FALSE}
@@ -631,8 +621,7 @@ cat("fp_matrix dimensions:", nrow(fp_matrix), "x", ncol(fp_matrix), "\n")
 
 ```
 
-Build sparse matrix of Jaccard similarity.
-This is too intensive to run at rendering, so have saved the result for loading later.
+Build sparse matrix of Jaccard similarity. This is too intensive to run at rendering, so have saved the result for loading later.
 
 ```{r, warning=FALSE, eval=FALSE}
 
@@ -908,7 +897,6 @@ fig_mediod
 
 ```
 
-
 ```{r, warning=FALSE, fig.height=6, fig.width=8, eval=FALSE}
 # save to ./output as tif at 300 dpi
 tiff("./output/fig7_supplemental_umap_mediods_06sept2026.tif", width = 8, height = 6, units = "in", res = 300)
@@ -917,7 +905,7 @@ dev.off()
 
 ```
 
-Here we create a view of what the size and shape of the UMAP clusters are for picking the screening candidate subset. 
+Here we create a view of what the size and shape of the UMAP clusters are for picking the screening candidate subset.
 
 ```{r umap-cluster-view, warning=FALSE, fig.height=6, fig.width=7}
 
@@ -964,6 +952,7 @@ tiff("./output/fig_supplemental_umap_clusters_06sept2026.tif", width = 8, height
 grid.draw(fig_umap_clusters)
 dev.off()
 ```
+
 Pick more compounds per cluster to get to first 500 ROCKS chemicals, confirm uniqueness.
 
 ```{r, warning=FALSE}
@@ -994,7 +983,6 @@ if (nrow(dups) > 0) {
   cat("All cichems are unique.\n")
 }
 ```
-
 
 ```{r, warning=FALSE, eval=FALSE}
 # Save
@@ -1060,7 +1048,6 @@ cat("Exact matches:", length(test), "\n")
 
 ```
 
-
 ```{r, warning=FALSE}
 
 #Flag 500 diverse picks and medoids ---
@@ -1071,6 +1058,7 @@ cat("500 diverse picks matched:", sum(screening_densmap$selected_500), "\n")
 cat("Medoids matched:", sum(screening_densmap$is_medoid), "\n")
 
 ```
+
 Add sector to all of rocks_embed.
 
 ```{r, warning=FALSE}
@@ -1165,6 +1153,7 @@ fig_densmap_candidates <- ggplot() +
 
 fig_densmap_candidates
 ```
+
 Important to verify the coordinates needed for the densMAP, so here we check where the data actually are on the densMAP coordinates.
 
 ```{r, warning=FALSE}
@@ -1175,7 +1164,9 @@ quantile(rocks_embed$densmap_2, c(0.001, 0.999))
 
 
 ```
+
 Create 3 panel figure.
+
 ```{r, warning=FALSE, fig.width=14, fig.height=9}
 
 
