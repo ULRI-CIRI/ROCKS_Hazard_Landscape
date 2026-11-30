@@ -190,7 +190,8 @@ required_drsv_cols <- c(
   "toxicological_effect",
   "study_type",
   "duration_class",
-  "common_name"
+  "common_name",
+  "study_group"
 )
 
 missing_drsv_cols <- setdiff(required_drsv_cols, names(drsv))
@@ -255,8 +256,10 @@ effect_map <- effect_map_raw %>%
       as.character() %>%
       stringr::str_squish(),
 
-    toxicological_effect_category =
-      dplyr::na_if(toxicological_effect_category, "")
+    toxicological_effect_category = dplyr::na_if(
+      toxicological_effect_category,
+      ""
+    )
   ) %>%
   dplyr::filter(
     !is.na(toxicological_effect),
@@ -323,8 +326,10 @@ effect_category_by_row <- effect_long_mapped %>%
     .groups = "drop"
   ) %>%
   dplyr::mutate(
-    toxicological_effect_category_mapped =
-      dplyr::na_if(toxicological_effect_category_mapped, "")
+    toxicological_effect_category_mapped = dplyr::na_if(
+      toxicological_effect_category_mapped,
+      ""
+    )
   )
 
 hazard_effect_category_mapped <- drsv %>%
@@ -333,8 +338,9 @@ hazard_effect_category_mapped <- drsv %>%
     by = "row_id"
   ) %>%
   dplyr::mutate(
-    effect_category_mapping_missing =
-      is.na(toxicological_effect_category_mapped)
+    effect_category_mapping_missing = is.na(
+      toxicological_effect_category_mapped
+    )
   )
 
 saveRDS(
@@ -442,8 +448,7 @@ mapping_long <- mapping_base %>%
     sep = "\\|"
   ) %>%
   dplyr::mutate(
-    toxicological_effect_category_mapped =
-      toxicological_effect_category_mapped %>%
+    toxicological_effect_category_mapped = toxicological_effect_category_mapped %>%
       as.character() %>%
       stringr::str_squish() %>%
       stringr::str_to_lower()
@@ -508,14 +513,14 @@ mapping_collapsed <- mapping_long_joined %>%
     .groups = "drop"
   ) %>%
   dplyr::mutate(
-    toxicological_effect_category_conceptual =
-      dplyr::na_if(toxicological_effect_category_conceptual, ""),
+    toxicological_effect_category_conceptual = dplyr::na_if(
+      toxicological_effect_category_conceptual,
+      ""
+    ),
 
-    model1_all =
-      dplyr::na_if(model1_all, ""),
+    model1_all = dplyr::na_if(model1_all, ""),
 
-    model2_all =
-      dplyr::na_if(model2_all, "")
+    model2_all = dplyr::na_if(model2_all, "")
   )
 
 mapping_row_level <- mapping_base %>%
@@ -695,7 +700,8 @@ required_conversion_cols <- c(
   "final_model2",
   "study_type",
   "duration_class",
-  "common_name"
+  "common_name",
+  "study_group"
 )
 
 missing_conversion_cols <- setdiff(
@@ -730,8 +736,9 @@ if (is.na(effect_category_col)) {
 } else {
   dat <- dat %>%
     dplyr::mutate(
-      toxicological_effect_category_for_conversion =
-        .data[[effect_category_col]]
+      toxicological_effect_category_for_conversion = .data[[
+        effect_category_col
+      ]]
     )
 }
 
@@ -747,9 +754,15 @@ if (!"toxval_numeric_hed" %in% names(dat)) {
 dat <- dat %>%
   dplyr::mutate(
     toxval_numeric_hed = dplyr::case_when(
-      as.character(toxval_numeric_hed) %in% c(
-        "1", "TRUE", "True", "true", "yes", "YES"
-      ) ~ 1,
+      as.character(toxval_numeric_hed) %in%
+        c(
+          "1",
+          "TRUE",
+          "True",
+          "true",
+          "yes",
+          "YES"
+        ) ~ 1,
       TRUE ~ 0
     )
   )
@@ -807,23 +820,19 @@ dat <- dat %>%
 
     base_class = derive_base_class(toxval_type),
 
-    toxval_type_standard =
-      derive_toxval_type_standard(base_class),
+    toxval_type_standard = derive_toxval_type_standard(base_class),
 
-    pod_class =
-      derive_pod_class(toxval_type_standard),
+    pod_class = derive_pod_class(toxval_type_standard),
 
     type = derive_effect_type(
       study_type = study_type,
-      toxicological_effect_category =
-        toxicological_effect_category_for_conversion
+      toxicological_effect_category = toxicological_effect_category_for_conversion
     ),
 
     duration_adjustment = derive_duration_adjustment(
       study_type = study_type,
       duration_class = duration_class,
-      toxicological_effect_category =
-        toxicological_effect_category_for_conversion
+      toxicological_effect_category = toxicological_effect_category_for_conversion
     )
   )
 
@@ -910,9 +919,9 @@ dat <- dat %>%
   )
 
 #---------------------------
-# derive eBMD.HED 
+# derive eBMD.HED
 #---------------------------
-dat <- dat  %>%
+dat <- dat %>%
   dplyr::mutate(
     denom1 = CF1 * CF2 * CF3 * CF41 * CF5,
 
@@ -963,7 +972,7 @@ hed_p_by_chem_ebmdhed <- dat %>%
       )
     ),
 
-        hed_p18 = as.numeric(
+    hed_p18 = as.numeric(
       quantile(
         eBMD.HED,
         probs = 0.1877,
@@ -985,10 +994,12 @@ hed_p_by_chem_ebmdhed <- dat %>%
   )
 
 saveRDS(
-  hed_p_by_chem_ebmdhed, here::here(
-  "data",
-  "derived",
-  "hed_p_by_chem_ebmdhed.rds")
+  hed_p_by_chem_ebmdhed,
+  here::here(
+    "data",
+    "derived",
+    "hed_p_by_chem_ebmdhed.rds"
+  )
 )
 
 
@@ -1003,8 +1014,9 @@ diagnostic_summary <- dat %>%
     n_nonpositive_selected_value_oral = sum(
       !is.na(selected_value_oral) & selected_value_oral <= 0
     ),
-    n_missing_toxicological_effect_category_mapped =
-      sum(is.na(toxicological_effect_category_mapped)),
+    n_missing_toxicological_effect_category_mapped = sum(is.na(
+      toxicological_effect_category_mapped
+    )),
     n_missing_final_model1 = sum(is.na(final_model1)),
     n_missing_final_model2 = sum(is.na(final_model2)),
     n_missing_toxval_type = sum(is.na(toxval_type)),
@@ -1183,18 +1195,28 @@ readr::write_csv(
 
 message(
   "Hazard landscape oral DRSV to eBMD.HED workflow complete: ",
-  "n_input_rows = ", nrow(dat_unfiltered),
-  "; n_output_rows = ", nrow(dat),
-  "; n_removed_missing_eBMD_HED = ", nrow(dat_unfiltered) - nrow(dat),
+  "n_input_rows = ",
+  nrow(dat_unfiltered),
+  "; n_output_rows = ",
+  nrow(dat),
+  "; n_removed_missing_eBMD_HED = ",
+  nrow(dat_unfiltered) - nrow(dat),
   "; n_unique_missing_toxicological_effect_terms = ",
   nrow(missing_toxicological_effect_terms),
   "; n_unmapped_toxicological_effect_categories = ",
   nrow(unmapped_toxicological_effect_categories),
-  "; n_with_final_model2 = ", sum(!is.na(dat_unfiltered$final_model2)),
-  "; n_bmdl_rows = ", sum(dat_unfiltered$pod_class == "BMDL", na.rm = TRUE),
-  "; n_bmd_rows = ", sum(dat_unfiltered$pod_class == "BMD", na.rm = TRUE),
-  "; n_level_rows = ", sum(dat_unfiltered$pod_class == "LEVEL", na.rm = TRUE),
-  "; n_missing_CF2 = ", sum(is.na(dat_unfiltered$CF2)),
-  "; n_missing_base_class = ", sum(is.na(dat_unfiltered$base_class)),
-  "; n_missing_final_model1 = ", sum(is.na(dat_unfiltered$final_model1))
+  "; n_with_final_model2 = ",
+  sum(!is.na(dat_unfiltered$final_model2)),
+  "; n_bmdl_rows = ",
+  sum(dat_unfiltered$pod_class == "BMDL", na.rm = TRUE),
+  "; n_bmd_rows = ",
+  sum(dat_unfiltered$pod_class == "BMD", na.rm = TRUE),
+  "; n_level_rows = ",
+  sum(dat_unfiltered$pod_class == "LEVEL", na.rm = TRUE),
+  "; n_missing_CF2 = ",
+  sum(is.na(dat_unfiltered$CF2)),
+  "; n_missing_base_class = ",
+  sum(is.na(dat_unfiltered$base_class)),
+  "; n_missing_final_model1 = ",
+  sum(is.na(dat_unfiltered$final_model1))
 )

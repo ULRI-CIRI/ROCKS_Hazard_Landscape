@@ -26,6 +26,7 @@ library(dplyr)
 library(stringr)
 library(janitor)
 library(here)
+library(openxlsx)
 
 # =====================================================
 # SETUP
@@ -129,6 +130,44 @@ coalesce_suffix_column <- function(df, base_col, suffix_col) {
   df
 }
 
+derive_base_class <- function(toxval_type) {
+  x <- toupper(as.character(toxval_type))
+  x <- stringr::str_squish(x)
+
+  dplyr::case_when(
+    stringr::str_detect(x, "BMDL|BMCL") ~ "BMDL",
+    stringr::str_detect(x, "\\bBMD\\b|\\bBMC\\b") ~ "BMD",
+
+    stringr::str_detect(x, "NOAEL|NOAEC") ~ "NOA",
+    stringr::str_detect(x, "LOAEL|LOAEC") ~ "LOA",
+
+    stringr::str_detect(
+      x,
+      "\\bNOEL\\b|\\bNOEC\\b|\\bNEL\\b|\\bNEC\\b"
+    ) ~ "NE",
+
+    stringr::str_detect(
+      x,
+      "\\bLOEL\\b|\\bLOEC\\b|\\bLEL\\b|\\bLEC\\b"
+    ) ~ "LE",
+
+    TRUE ~ NA_character_
+  )
+}
+
+
+derive_toxval_type_standard <- function(base_class) {
+  dplyr::case_when(
+    base_class %in% c("NOA", "NOAEL") ~ "NOAEL",
+    base_class %in% c("LOA", "LOAEL") ~ "LOAEL",
+    base_class %in% c("NE", "NOEL", "NEL") ~ "NOEL",
+    base_class %in% c("LE", "LOEL", "LEL") ~ "LOEL",
+    base_class == "BMDL" ~ "BMDL",
+    base_class == "BMD" ~ "BMD",
+    TRUE ~ NA_character_
+  )
+}
+
 # =====================================================
 # TAM DATASETS
 # =====================================================
@@ -137,24 +176,31 @@ message("\nBuilding TAM datasets...")
 
 con_tam <- dbConnect(
   RPostgres::Postgres(),
-  dbname   = Sys.getenv("DB_NAME"),
-  host     = Sys.getenv("DB_HOST"),
-  port     = as.numeric(Sys.getenv("DB_PORT")),
-  user     = Sys.getenv("DB_USER"),
+  dbname = Sys.getenv("DB_NAME"),
+  host = Sys.getenv("DB_HOST"),
+  port = as.numeric(Sys.getenv("DB_PORT")),
+  user = Sys.getenv("DB_USER"),
   password = Sys.getenv("DB_PASSWORD")
 )
 
-on.exit({
-  try(DBI::dbDisconnect(con_tam), silent = TRUE)
-}, add = TRUE)
+on.exit(
+  {
+    try(DBI::dbDisconnect(con_tam), silent = TRUE)
+  },
+  add = TRUE
+)
 
-tamdb.schema <- "release"
+tamdb.schema <- "tams_v1_release"
 
-tamdb_tables = c("in_vivo_summary", "assessment_values")
+tamdb_tables <- c("in_vivo_summary", "assessment_values")
 
-tam_all <- lapply(tamdb_tables, function(db_table){
-  type_field = ifelse(db_table == "assessment_values", "assessment_value_name_abbreviated", "response_type")
-  
+tam_all <- lapply(tamdb_tables, function(db_table) {
+  type_field <- ifelse(
+    db_table == "assessment_values",
+    "assessment_value_name_abbreviated",
+    "response_type"
+  )
+
   base_query <- paste0(
     "SELECT DISTINCT ",
     # Everything from the base table
@@ -164,22 +210,39 @@ tam_all <- lapply(tamdb_tables, function(db_table){
     "d.common_name, ",
     "e.toxval_type_supercategory, ",
     "f.test_guideline ",
-    "FROM ", tamdb.schema, ".", db_table, " b ",
-    "LEFT JOIN ", tamdb.schema, ".source_chemical a on a.chemical_id=b.chemical_id ",
-    "LEFT JOIN ", tamdb.schema, ".species d on b.species_id=d.species_id ",
-    "LEFT JOIN ", tamdb.schema, ".type_dictionary e on b.", type_field,"=e.toxval_type ",
-    "LEFT JOIN ", tamdb.schema, ".record_source f on b.tamdb_id=f.tamdb_id ",
+    "FROM ",
+    tamdb.schema,
+    ".",
+    db_table,
+    " b ",
+    "LEFT JOIN ",
+    tamdb.schema,
+    ".source_chemical a on a.chemical_id=b.chemical_id ",
+    "LEFT JOIN ",
+    tamdb.schema,
+    ".species d on b.species_id=d.species_id ",
+    "LEFT JOIN ",
+    tamdb.schema,
+    ".type_dictionary e on b.",
+    type_field,
+    "=e.toxval_type ",
+    "LEFT JOIN ",
+    tamdb.schema,
+    ".record_source f on b.tamdb_id=f.tamdb_id ",
     "WHERE f.record_source_level not in ('origin')"
   )
-  
+
   dbGetQuery(con_tam, base_query)
 }) %>%
   dplyr::bind_rows()
 
-# Add coallesce fields across tables to common field name
+# Add coalesce fields across tables to common field name
 tam_all_renamed <- tam_all %>%
   dplyr::mutate(
-    toxval_type = dplyr::coalesce(response_type, assessment_value_name_abbreviated),
+    toxval_type = dplyr::coalesce(
+      response_type,
+      assessment_value_name_abbreviated
+    ),
     toxval_numeric = dplyr::coalesce(response_value, assessment_value),
     toxval_units = dplyr::coalesce(response_units, assessment_units)
   )
@@ -192,34 +255,316 @@ saveRDS(
 drsvs <- tam_all_renamed %>%
   clean_names() %>%
   filter(
-    toxval_type_supercategory %in% c(
-      "Dose Response Summary Value"
-    )
+    toxval_type_supercategory %in%
+      c(
+        "Dose Response Summary Value"
+      )
   ) %>%
   distinct()
 
 saveRDS(
   drsvs,
-  here::here("data", "derived", "drsvs.rds")
+  here::here("data", "derived", "drsvs_all.rds")
 )
 
-drsvs_oral<- tam_all_renamed %>% # oral only
-  filter(toxval_type_supercategory=="Dose Response Summary Value")%>%
-  filter(exposure_route=="Oral")%>%
-  filter(toxval_units=="mg/kg-day")
+#===============================================================================
+# BUILD ORAL DRSV DATASET
+#===============================================================================
+
+drsvs_oral_all <- drsvs %>%
+  dplyr::filter(
+    exposure_route == "Oral",
+    toxval_units == "mg/kg-day"
+  ) %>%
+  dplyr::mutate(
+    row_id = dplyr::row_number()
+  )
+
+#===============================================================================
+# DERIVE DRSV SELECTION FIELDS
+#===============================================================================
+
+drsvs_oral_ranked <- drsvs_oral_all %>%
+  dplyr::mutate(
+    base_class = derive_base_class(toxval_type),
+
+    toxval_type_standard = derive_toxval_type_standard(base_class)
+  )
+
+
+# Retain an existing HED indicator when present; otherwise initialize it to 0.
+if (!"toxval_numeric_hed" %in% names(drsvs_oral_ranked)) {
+  drsvs_oral_ranked$toxval_numeric_hed <- 0L
+}
+
+
+drsvs_oral_ranked <- drsvs_oral_ranked %>%
+  dplyr::mutate(
+    toxval_numeric_hed = dplyr::case_when(
+      as.character(toxval_numeric_hed) %in%
+        c(
+          "1",
+          "TRUE",
+          "True",
+          "true",
+          "yes",
+          "YES"
+        ) ~ 1L,
+
+      TRUE ~ 0L
+    ),
+
+    # Also identify HED values through the DRSV type.
+    toxval_numeric_hed = dplyr::case_when(
+      stringr::str_detect(
+        dplyr::coalesce(
+          as.character(toxval_type),
+          ""
+        ),
+        stringr::regex(
+          "HED|human equivalent",
+          ignore_case = TRUE
+        )
+      ) ~ 1L,
+
+      TRUE ~ toxval_numeric_hed
+    )
+  )
+
+if ("selected_value_basis" %in% names(drsvs_oral_ranked)) {
+  drsvs_oral_ranked <- drsvs_oral_ranked %>%
+    dplyr::mutate(
+      toxval_numeric_hed = dplyr::case_when(
+        stringr::str_detect(
+          dplyr::coalesce(
+            as.character(selected_value_basis),
+            ""
+          ),
+          stringr::regex(
+            "HED|human equivalent",
+            ignore_case = TRUE
+          )
+        ) ~ 1L,
+
+        TRUE ~ toxval_numeric_hed
+      )
+    )
+}
+
+#===============================================================================
+# SELECT ONE DRSV PER CHEMICAL AND STUDY GROUP
+#
+# Priority:
+#   BMDL > NOAEL > LOAEL > NOEL > LOEL > other/unclassified
+#
+# Within each DRSV type, prefer an existing HED value.
+#
+# Missing study_group values are treated as separate records rather than being
+# collapsed into one missing study-group category.
+#===============================================================================
+
+drsvs_oral_before_selection <- drsvs_oral_ranked
+
+drsvs_oral_ranked <- drsvs_oral_ranked %>%
+  dplyr::mutate(
+    drsv_type_priority = dplyr::case_when(
+      toxval_type_standard == "BMDL" ~ 1L,
+      toxval_type_standard == "NOAEL" ~ 2L,
+      toxval_type_standard == "LOAEL" ~ 3L,
+      toxval_type_standard == "NOEL" ~ 4L,
+      toxval_type_standard == "LOEL" ~ 5L,
+      TRUE ~ 99L
+    ),
+
+    hed_priority = dplyr::case_when(
+      toxval_numeric_hed == 1L ~ 1L,
+      TRUE ~ 2L
+    ),
+
+    study_group_selection = dplyr::case_when(
+      !is.na(study_group) &
+        stringr::str_squish(as.character(study_group)) != "" ~
+        stringr::str_squish(as.character(study_group)),
+
+      TRUE ~ paste0(
+        "__missing_study_group_row_",
+        row_id
+      )
+    )
+  )
+
+study_group_selection_ties <- drsvs_oral_ranked %>%
+  dplyr::group_by(
+    cichem_id,
+    study_group_selection
+  ) %>%
+  dplyr::mutate(
+    best_type_priority = min(
+      drsv_type_priority,
+      na.rm = TRUE
+    ),
+
+    best_hed_priority = min(
+      hed_priority[
+        drsv_type_priority == best_type_priority
+      ],
+      na.rm = TRUE
+    )
+  ) %>%
+  dplyr::filter(
+    drsv_type_priority == best_type_priority,
+    hed_priority == best_hed_priority
+  ) %>%
+  dplyr::mutate(
+    n_equally_ranked = dplyr::n()
+  ) %>%
+  dplyr::ungroup() %>%
+  dplyr::filter(
+    n_equally_ranked > 1
+  ) %>%
+  dplyr::arrange(
+    cichem_id,
+    study_group_selection,
+    row_id
+  )
+
+
+study_group_selection_ties_summary <-
+  study_group_selection_ties %>%
+  dplyr::group_by(
+    cichem_id,
+    study_group_selection
+  ) %>%
+  dplyr::summarise(
+    n_equally_ranked = dplyr::n(),
+
+    selected_row_id = min(
+      row_id,
+      na.rm = TRUE
+    ),
+
+    candidate_row_ids = paste(
+      sort(unique(row_id)),
+      collapse = "|"
+    ),
+
+    candidate_types = paste(
+      sort(
+        unique(
+          stats::na.omit(toxval_type_standard)
+        )
+      ),
+      collapse = "|"
+    ),
+
+    candidate_hed_status = paste(
+      sort(
+        unique(
+          stats::na.omit(toxval_numeric_hed)
+        )
+      ),
+      collapse = "|"
+    ),
+
+    .groups = "drop"
+  )
+
+drsvs_oral <- drsvs_oral_ranked %>%
+  dplyr::arrange(
+    cichem_id,
+    study_group_selection,
+    drsv_type_priority,
+    hed_priority,
+    row_id
+  ) %>%
+  dplyr::group_by(
+    cichem_id,
+    study_group_selection
+  ) %>%
+  dplyr::slice_head(n = 1) %>%
+  dplyr::ungroup() %>%
+  dplyr::mutate(
+    study_group_selection_reason = paste0(
+      "Selected ",
+      dplyr::coalesce(
+        toxval_type_standard,
+        "unclassified"
+      ),
+      "; ",
+      dplyr::if_else(
+        toxval_numeric_hed == 1L,
+        "existing HED preferred",
+        "non-HED selected"
+      )
+    )
+  )
+
+study_group_selection_summary <- tibble::tibble(
+  metric = c(
+    "n_rows_before_study_group_selection",
+    "n_rows_after_study_group_selection",
+    "n_rows_removed_by_study_group_selection",
+    "n_unique_chemical_study_groups",
+    "n_selected_existing_HED",
+    "n_selected_non_HED",
+    "n_study_groups_with_equally_ranked_candidates",
+    "n_selected_unclassified_DRSV_types"
+  ),
+
+  value = c(
+    nrow(drsvs_oral_before_selection),
+
+    nrow(drsvs_oral),
+
+    nrow(drsvs_oral_before_selection) -
+      nrow(drsvs_oral),
+
+    drsvs_oral %>%
+      dplyr::distinct(
+        cichem_id,
+        study_group_selection
+      ) %>%
+      nrow(),
+
+    sum(
+      drsvs_oral$toxval_numeric_hed == 1L,
+      na.rm = TRUE
+    ),
+
+    sum(
+      drsvs_oral$toxval_numeric_hed != 1L,
+      na.rm = TRUE
+    ),
+
+    study_group_selection_ties %>%
+      dplyr::distinct(
+        cichem_id,
+        study_group_selection
+      ) %>%
+      nrow(),
+
+    sum(
+      drsvs_oral$drsv_type_priority == 99L,
+      na.rm = TRUE
+    )
+  )
+)
 
 saveRDS(
   drsvs_oral,
   here::here("data", "derived", "hazard_landscape_drsvs.rds")
 )
 
+# assessment values
+
 tam_assess <- tam_all_renamed %>%
   clean_names() %>%
   filter(
-    !toxval_type_supercategory %in% c(
-      "Dose Response Summary Value",
-      "Mortality Response Summary Value"
-    )
+    !toxval_type_supercategory %in%
+      c(
+        "Dose Response Summary Value",
+        "Mortality Response Summary Value"
+      )
   ) %>%
   distinct()
 
@@ -227,7 +572,7 @@ tam_assess <- tam_assess %>%
   mutate(
     source_group = case_when(
       str_detect(source, "IRIS") ~ "US EPA IRIS",
-      str_detect(source, "PPRTV")~ "US EPA PPRTV",
+      str_detect(source, "PPRTV") ~ "US EPA PPRTV",
       str_detect(source, "HEAST") ~ "US EPA HEAST",
       str_detect(source, "HHTV") ~ "US EPA HHTV",
       str_detect(source, "ATSDR") ~ "US ATSDR",
@@ -257,7 +602,7 @@ priority_sources <- c(
 
 tam_assess_filt <- tam_assess %>%
   filter(source_group %in% priority_sources) %>%
-  filter(!toxval_type %in% c("ESL","Odor threshold"))
+  filter(!toxval_type %in% c("ESL", "Odor threshold"))
 
 saveRDS(
   tam_assess_filt,
@@ -273,20 +618,23 @@ message("\nBuilding ROCKS inventory...")
 connect_pipelines <- function() {
   DBI::dbConnect(
     RPostgres::Postgres(),
-    host     = Sys.getenv("DB_HOST"),
-    port     = Sys.getenv("DB_PORT"),
-    dbname   = "pipelines",
-    user     = Sys.getenv("USEUSER"),
+    host = Sys.getenv("DB_HOST"),
+    port = Sys.getenv("DB_PORT"),
+    dbname = "pipelines",
+    user = Sys.getenv("USEUSER"),
     password = Sys.getenv("USEPASSWORD"),
-    sslmode  = Sys.getenv("PGSSLMODE", unset = "require")
+    sslmode = Sys.getenv("PGSSLMODE", unset = "require")
   )
 }
 
 pipe_con <- connect_pipelines()
 
-on.exit({
-  try(DBI::dbDisconnect(pipe_con), silent = TRUE)
-}, add = TRUE)
+on.exit(
+  {
+    try(DBI::dbDisconnect(pipe_con), silent = TRUE)
+  },
+  add = TRUE
+)
 
 chemical_ids <- dbGetQuery(
   pipe_con,
@@ -312,16 +660,18 @@ rocks_sector <- read.csv(
   clean_names() %>%
   normalize_id_types()
 
-if ("cichem" %in% names(rocks_sector) && !"cichem_id" %in% names(rocks_sector)) {
+if (
+  "cichem" %in% names(rocks_sector) && !"cichem_id" %in% names(rocks_sector)
+) {
   rocks_sector <- rocks_sector %>%
     rename(cichem_id = cichem)
 }
 
 chemical_ids_for_join <- chemical_ids %>%
   rename(
-    id_dtxsid   = dtxsid,
-    id_smiles   = smiles,
-    id_inchi    = inchi,
+    id_dtxsid = dtxsid,
+    id_smiles = smiles,
+    id_inchi = inchi,
     id_inchikey = inchikey,
     id_casrn = casrn
   )
@@ -340,12 +690,11 @@ for (id_col in c("dtxsid", "smiles", "inchi", "inchikey", "casrn")) {
 
 rocks_ids <- rocks_ids %>%
   mutate(
-    dtxsid   = coalesce(as.character(dtxsid),   as.character(id_dtxsid)),
-    smiles   = coalesce(as.character(smiles),   as.character(id_smiles)),
-    inchi    = coalesce(as.character(inchi),    as.character(id_inchi)),
+    dtxsid = coalesce(as.character(dtxsid), as.character(id_dtxsid)),
+    smiles = coalesce(as.character(smiles), as.character(id_smiles)),
+    inchi = coalesce(as.character(inchi), as.character(id_inchi)),
     inchikey = coalesce(as.character(inchikey), as.character(id_inchikey)),
     casrn = coalesce(as.character(casrn), as.character(id_casrn))
-
   ) %>%
   select(-starts_with("id_")) %>%
   normalize_id_types()
@@ -387,7 +736,9 @@ if ("cichem_id" %in% names(fp) && "cichem_id" %in% names(rocks_ids)) {
   rocks <- rocks_ids %>%
     left_join(fp, by = "inchikey", suffix = c("", "_fp"))
 } else {
-  warning("No clear fingerprint join key found. rocks.rds will be saved without fingerprint coordinates.")
+  warning(
+    "No clear fingerprint join key found. rocks.rds will be saved without fingerprint coordinates."
+  )
   rocks <- rocks_ids
 }
 
@@ -395,7 +746,7 @@ rocks <- rocks %>%
   coalesce_suffix_column("smiles", "smiles_fp") %>%
   coalesce_suffix_column("inchi", "inchi_fp") %>%
   coalesce_suffix_column("inchikey", "inchikey_fp") %>%
-    coalesce_suffix_column("casrn", "casrn_fp") %>%
+  coalesce_suffix_column("casrn", "casrn_fp") %>%
   normalize_id_types() %>%
   distinct()
 
@@ -560,9 +911,3 @@ saveRDS(
   b_mc7_assay,
   here::here("data", "derived", "b_mc7_assay.rds")
 )
-
-# =====================================================
-# COMPLETION MESSAGE
-# =====================================================
-
-message("\n01_build_core_datasets.R completed successfully")
