@@ -7,6 +7,7 @@ library(tidyr)
 library(ggplot2)
 library(scales)
 library(here)
+library(writexl)
 
 #========================================================
 # Output directory
@@ -202,6 +203,34 @@ cat(
   "ROCKS chemicals with both AED and eBMDHED values:",
   scales::comma(n_distinct(potency_overlap$cichem_id)),
   "\n"
+)
+
+#========================================================
+# Export chemical-level AED and eBMDHED values
+#========================================================
+
+potency_export_all <- full_join(
+  hed_plot,
+  aed_plot,
+  by = "cichem_id"
+) %>%
+  transmute(
+    cichem_id,
+    `Minimum AED (mg/kg-day)` = minimum_aed,
+    `p05 eBMDHED (mg/kg-day)` = ebmdhed_p05,
+    `Targeted bioactivity p05 AED (mg/kg-day)` = aed_p05,
+    `Broad profiling minimum POD AED (mg/kg-day)` = aed_min_pod,
+    `Minimum AED source` = minimum_aed_source
+  ) %>%
+  arrange(cichem_id)
+
+write_xlsx(
+  potency_export_all,
+  here::here(
+    "outputs",
+    "figures",
+    "fig03_potency_values_all.xlsx"
+  )
 )
 
 #========================================================
